@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>Cyber Threat Keyword Monitor</title>
+
+    <style>
+        body {
+            background: #000;
+            margin: 0;
+            padding: 0;
+            font-family: "Segoe UI", Arial, sans-serif;
+            color: #d9ffd9;
+        }
+
+        .container {
+            max-width: 1100px;
+            margin: 40px auto;
+            padding: 0 20px;
+        }
+
+        h1 {
+            text-align: center;
+            color: #00ff95;
+            font-size: 28px;
+            margin-bottom: 25px;
+            font-weight: 600;
+        }
+
+        .card {
+            background: #0d0d0d;
+            border: 1px solid #1a1a1a; /* clean subtle border */
+            padding: 20px;
+            border-radius: 6px;
+            margin-bottom: 25px;
+        }
+
+        label {
+            font-size: 14px;
+        }
+
+        input[type="file"] {
+            width: 100%;
+            padding: 12px;
+            margin-top: 10px;
+            background: #000;
+            border: 1px solid #1a1a1a; /* very subtle */
+            border-radius: 4px;
+            color: #00ff95;
+            cursor: pointer;
+        }
+
+        .btn {
+            display: inline-block;
+            padding: 10px 18px;
+            margin-top: 12px;
+            background: #00ff95;
+            color: #000;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+        .btn:hover { background: #00d67f; }
+
+        .btn-red {
+            background: #ff4f4f;
+            color: white;
+        }
+        .btn-red:hover { background: #e63131; }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 20px;
+        }
+
+        #alerts {
+            background: #000;
+            height: 350px;
+            overflow-y: auto;
+            padding: 12px;
+            border: 1px solid #1a1a1a; /* subtle */
+            border-radius: 4px;
+            font-family: Consolas, monospace;
+            white-space: pre-wrap;
+            font-size: 14px;
+        }
+
+        .alert-line {
+            padding: 6px 8px;
+            margin-bottom: 6px;
+            border-radius: 4px;
+            background: #0f0f0f;
+        }
+
+        .high {
+            color: #ff4f4f;
+            border-left: 3px solid #ff4f4f;
+        }
+
+        .medium {
+            color: #00ff95;
+            border-left: 3px solid #00ff95;
+        }
+
+        .low {
+            color: #8cffc3;
+            border-left: 3px solid #008f58;
+        }
+
+        table {
+            width: 100%;
+            color: #d9ffd9;
+            font-size: 14px;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 8px;
+            border-bottom: 1px solid #1a1a1a;
+        }
+
+        canvas {
+            margin-top: 15px;
+            background: #000;
+            border: 1px solid #1a1a1a;
+            border-radius: 4px;
+            padding: 6px;
+        }
+
+    </style>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>Cyber Threat Keyword Monitor</h1>
+
+    <!-- Upload Section -->
+    <div class="card">
+        <form action="/upload" method="post" enctype="multipart/form-data">
+            <label>Upload Log File</label>
+            <input type="file" name="logfile" accept=".log,.txt" required />
+            <button class="btn" type="submit">Upload & Monitor</button>
+            <a href="/download_alerts" class="btn btn-red" style="margin-left:10px;">Download Alerts</a>
+        </form>
+    </div>
+
+    <div class="grid">
+
+        <!-- Alerts Section -->
+        <div class="card">
+            <h3 style="color:#00ff95; margin-top:0;">Live Alerts</h3>
+            <div id="alerts">Waiting for alerts...</div>
+        </div>
+
+        <!-- IP + Graph Section -->
+        <div class="card">
+            <h3 style="color:#00ff95; margin-top:0;">Attacker IPs</h3>
+
+            <table id="ipTable">
+                <tr><th>IP Address</th></tr>
+            </table>
+
+            <h3 style="color:#00ff95; margin-top:25px;">Attack Graph</h3>
+            <canvas id="attackChart"></canvas>
+        </div>
+
+    </div>
+</div>
+
+<script>
+    const alertsDiv = document.getElementById("alerts");
+    const ipTable = document.getElementById("ipTable");
+
+    let attackCounts = [];
+    let timeLabels = [];
+
+    const ctx = document.getElementById("attackChart").getContext("2d");
+    const chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: timeLabels,
+            datasets: [{
+                label: "Attacks",
+                data: attackCounts,
+                borderColor: "#00ff95",
+                borderWidth: 2,
+                tension: 0.2
+            }]
+        },
+        options: {
+            plugins: { legend: { display: false }},
+            scales: {
+                x: { ticks: { color: "#ccc" }},
+                y: { ticks: { color: "#ccc" }}
+            }
+        }
+    });
+
+    function updateGraph() {
+        timeLabels.push(new Date().toLocaleTimeString());
+        attackCounts.push(attackCounts.length + 1);
+        chart.update();
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const file = params.get("file");
+
+    if (file) {
+        const evt = new EventSource("/stream?file=" + file);
+
+        evt.onmessage = (e) => {
+            const text = e.data;
+
+            // Detect IP
+            const match = text.match(/IP=([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)/);
+            const ip = match ? match[1] : "Unknown";
+            ipTable.innerHTML += `<tr><td>${ip}</td></tr>`;
+
+            // Severity logic
+            let cls = "alert-line";
+            if (text.includes("SQL") || text.includes("DROP") || text.includes("EXEC"))
+                cls += " high";
+            else if (text.includes("FAILED") || text.includes("ADMIN"))
+                cls += " medium";
+            else
+                cls += " low";
+
+            const div = document.createElement("div");
+            div.className = cls;
+            div.textContent = text;
+            alertsDiv.appendChild(div);
+            alertsDiv.scrollTop = alertsDiv.scrollHeight;
+
+            updateGraph();
+        };
+    }
+</script>
+
+</body>
+</html>
